@@ -4,3 +4,4 @@
 ;; to disable it.
 (load! "agent-shell/settings")
 (load! "agent-shell/resume")
+(load! "agent-shell/notify")

@@ -72,6 +72,10 @@ visual ones.")
 (defvar-local +vscode--occurrences-highlight nil
   "`:on' or `:off' when VSCode settings decide LSP symbol highlighting, else nil.")
 
+(defvar-local +vscode--own-show-paren-function 'unset
+  "The buffer's `show-paren-data-function' before `editor.matchBrackets' set it.
+nil if the buffer used the default, `unset' until the setting is first applied.")
+
 (defvar-local +vscode--association-applied nil
   "Non-nil once `files.associations' has picked this buffer's major mode.")
 (put '+vscode--association-applied 'permanent-local t)
@@ -104,12 +108,12 @@ The file is only re-parsed when its modification time changes."
 
 (defun +vscode--workspace-file ()
   "Return the *.code-workspace file at the current project root, if any."
-  (when-let ((root (doom-project-root)))
+  (when-let* ((root (doom-project-root)))
     (car (directory-files root t "\\.code-workspace\\'"))))
 
 (defun +vscode--file-buffer-p ()
   "Return non-nil if the current buffer visits a file VSCode settings may touch."
-  (when-let ((file (buffer-file-name (buffer-base-buffer))))
+  (when-let* ((file (buffer-file-name (buffer-base-buffer))))
     (not (or (derived-mode-p +vscode-excluded-modes)
              (doom-temp-buffer-p (current-buffer))
              ;; Commit messages and friends; `git-commit-mode' itself is only
@@ -133,7 +137,7 @@ The file is only re-parsed when its modification time changes."
 
 (defun +vscode--language-p (lang)
   "Return non-nil if the current major mode belongs to VSCode language LANG."
-  (when-let ((modes (cdr (assoc lang +vscode-language-modes))))
+  (when-let* ((modes (cdr (assoc lang +vscode-language-modes))))
     (derived-mode-p modes)))
 
 (defun +vscode--flat-settings (settings)
@@ -223,9 +227,11 @@ Workspace associations take precedence over global ones."
         (delete-region (1+ (point)) (point-max))))))
 
 (defun +vscode--show-paren-enclosing-data ()
-  "Like the default `show-paren-data-function', falling back to the
+  "Like the buffer's own `show-paren-data-function', falling back to the
 innermost enclosing pair, as VSCode's \"editor.matchBrackets\": \"always\" does."
-  (or (funcall (default-value 'show-paren-data-function))
+  (or (funcall (if (functionp +vscode--own-show-paren-function)
+                   +vscode--own-show-paren-function
+                 (default-value 'show-paren-data-function)))
       (when-let* ((open (nth 1 (syntax-ppss)))
                   (close (ignore-errors (scan-lists open 1 0))))
         (list open (1+ open) (1- close) close nil))))
@@ -260,7 +266,12 @@ MODE-indent-offset name tree-sitter modes such as `nix-ts-mode' use."
   (require 'editorconfig)
   (let* (;; Lisp indents by form, not by a fixed step; leave it alone.
          (editorconfig-lisp-use-default-indent t)
-         (rule editorconfig-indent-size-vars))
+         (rule (if (and (derived-mode-p 'json-ts-mode)
+                        (boundp 'json-ts-indent-offset))
+                   ;; Emacs 31 renamed the variable, and editorconfig then
+                   ;; picks `js-indent-level' via the `json-mode' parent.
+                   '(json-ts-indent-offset)
+                 editorconfig-indent-size-vars)))
     (or (if (functionp rule)
             (funcall rule size)
           (mapcar (lambda (var) (cons var size)) rule))
@@ -330,29 +341,41 @@ MODE-indent-offset name tree-sitter modes such as `nix-ts-mode' use."
         (display-line-numbers-mode +1))
        (_ (display-line-numbers-mode -1))))
 
-    ;; Doom's `global-hl-line-mode' consults `global-hl-line-modes' in each
-    ;; buffer, so a buffer-local nil keeps it off here.
+    ;; A buffer-local value keeps `global-hl-line-mode' off here. Emacs 31's
+    ;; built-in mode checks `global-hl-line-buffers' in each buffer; on 30,
+    ;; Doom's own version checks `global-hl-line-modes' instead.
     ("editor.renderLineHighlight"
-     (if (and (+vscode--truthy val) (not (equal val "none")))
-         (progn
-           (kill-local-variable 'global-hl-line-modes)
-           (when (bound-and-true-p global-hl-line-mode)
-             (hl-line-mode +1)))
-       (setq-local global-hl-line-modes nil)
-       (hl-line-mode -1)))
+     (let ((on (and (+vscode--truthy val) (not (equal val "none")))))
+       (if (>= emacs-major-version 31)
+           (if on
+               (kill-local-variable 'global-hl-line-buffers)
+             (setq-local global-hl-line-buffers nil)
+             (hl-line-mode -1))
+         (if on
+             (progn
+               (kill-local-variable 'global-hl-line-modes)
+               (when (bound-and-true-p global-hl-line-mode)
+                 (hl-line-mode +1)))
+           (setq-local global-hl-line-modes nil)
+           (hl-line-mode -1)))))
 
     ;; "near" only highlights a bracket next to point; "always" also falls back
     ;; to the enclosing pair.
     ("editor.matchBrackets"
-     (if (member val '("always" "near"))
-         (progn
-           (if (equal val "always")
-               (setq-local show-paren-data-function
-                           #'+vscode--show-paren-enclosing-data)
-             (kill-local-variable 'show-paren-data-function))
-           (show-paren-local-mode +1))
-       (kill-local-variable 'show-paren-data-function)
-       (show-paren-local-mode -1)))
+     ;; Remember the buffer's own function first, so it is restored rather
+     ;; than dropped: tree-sitter modes in Emacs 31 set one.
+     (when (eq +vscode--own-show-paren-function 'unset)
+       (setq +vscode--own-show-paren-function
+             (and (local-variable-p 'show-paren-data-function)
+                  show-paren-data-function)))
+     (cond ((equal val "always")
+            (setq-local show-paren-data-function
+                        #'+vscode--show-paren-enclosing-data))
+           (+vscode--own-show-paren-function
+            (setq-local show-paren-data-function
+                        +vscode--own-show-paren-function))
+           (t (kill-local-variable 'show-paren-data-function)))
+     (show-paren-local-mode (if (member val '("always" "near")) +1 -1)))
 
     ;; "singleFile" and "multiFile" both enable eglot's documentHighlight;
     ;; older VSCode versions use a boolean.

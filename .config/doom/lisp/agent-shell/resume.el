@@ -138,8 +138,12 @@ else the time TEXT names."
 (defun +agent-shell-resume--notify (text)
   "Show TEXT in the echo area, and as a desktop notification."
   (message "%s" text)
-  (when (executable-find "notify-send")
-    (call-process "notify-send" nil 0 nil "Agent shell" text)))
+  ;; Emacs' own D-Bus client, so notify-send isn't needed.
+  (when (and (featurep 'dbusbind) (require 'notifications nil t))
+    (condition-case nil
+        (notifications-notify :title "Agent shell" :body text :app-name "Emacs")
+      ;; No notification daemon, or no session bus.
+      (dbus-error nil))))
 
 (defun +agent-shell-resume--mode-line-text ()
   "\" ↻15:32\" for the earliest pending resume, or nil."

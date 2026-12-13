@@ -20,10 +20,9 @@
  magit-submodule-list-arguments nil
  )
 
-(add-hook 'project-find-functions
-          (lambda (dir)
-            (when-let ((root (locate-dominating-file dir ".git")))
-              (cons 'vc root))))
+;; Fall back to the VCS root when projectile finds no project. Doom drops
+;; project.el's own `project-try-vc' from this hook.
+(add-hook 'project-find-functions #'project-try-vc t)
 ;; Doom's magit module adds these when magit loads; skip the stale-buffer
 ;; marking on every refresh and frame switch.
 (after! magit
