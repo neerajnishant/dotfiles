@@ -41,6 +41,24 @@
   (add-to-list 'eglot-ignored-server-capabilities :hoverProvider)
   )
 
+;; Nix: eglot runs nil, which formats with nixfmt ("-" reads standard input).
+;; eglot's own list maps nil to nix-mode only; with +tree-sitter, Nix buffers
+;; are nix-ts-mode, which does not derive from it.
+(after! eglot
+  (add-to-list 'eglot-server-programs '((nix-mode nix-ts-mode) . ("nil")))
+  (setq-default eglot-workspace-configuration
+                (plist-put (copy-tree (default-value 'eglot-workspace-configuration))
+                           :nil '(:formatting (:command ["nixfmt" "-"])))))
+
+;; Format Nix buffers on save through eglot (so nil and its nixfmt), not
+;; apheleia's own nixfmt. Only Nix: other languages keep their formatters.
+;; The format module, and so this function, is there in ide mode only.
+(add-hook! 'eglot-managed-mode-hook
+  (defun +nix-format-with-eglot-h ()
+    (when (and (derived-mode-p 'nix-mode 'nix-ts-mode)
+               (fboundp '+format-with-lsp-toggle-h))
+      (+format-with-lsp-toggle-h))))
+
 (after! smartparens
   (setq sp-highlight-pair-overlay nil)
   )
