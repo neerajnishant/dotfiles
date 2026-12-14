@@ -223,9 +223,13 @@ These apply in every mode. They live in `lisp/defaults.el`.
 
 Appearance settings are in `lisp/ui.el` and apply in default and ide modes.
 
-- **Light and dark themes:** `auto-dark` follows the system's light or dark
-  setting and switches between `doom-feather-light` and `doom-feather-dark`. It
-  checks every five seconds.
+- **Light and dark themes:** Emacs follows the system's light or dark setting
+  and switches between `doom-feather-light` and `doom-feather-dark` as soon
+  as the system does, without polling. On macOS a background `osascript`
+  listens for the appearance-change notification; on Linux Emacs subscribes
+  to the desktop's `color-scheme` setting over D-Bus (the freedesktop
+  settings portal, used by GNOME and KDE). A theme picked with
+  `M-x load-theme` stays until the system setting changes.
 - **Other themes:** `vs-light`, `vs-dark` and `catppuccin` are also installed.
   Switch with `M-x load-theme`.
 - **Modeline:** the Doom modeline shows the current workspace's name and icon.
