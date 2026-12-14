@@ -11,6 +11,7 @@
 (load! "lisp/vscode-bridge")
 (when (+mode>= 'default)
   (load! "lisp/ui")
+  (load! "lisp/workspace-project")
   (load! "lisp/tab-buffers")
   (load! "lisp/lang")
   (load! "lisp/vcs"))

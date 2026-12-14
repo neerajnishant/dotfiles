@@ -8,16 +8,20 @@
 ;;   - a new tab starts with an empty list instead of a copy of the old one,
 ;;   - each workspace keeps its current tab's list when you switch workspaces
 ;;     (Doom saves the tabs, but not the current tab's buffers),
-;;   - `SPC b b' / `SPC ,' show only the current tab's buffers while tabs are
-;;     on. Type `w SPC' in that prompt for the whole workspace.
+;;   - `SPC ,' shows only the current tab's buffers while tabs are on. Type
+;;     `w SPC' in that prompt for the whole workspace. `SPC b b' stays Doom's
+;;     workspace buffer switcher.
+;;   - `SPC b t' removes a buffer from the current tab, leaving it open.
 ;;
 ;; It also gives some kinds of buffer a home tab (see `+tab-buffers-home-tabs'):
 ;; terminals open in the "Terminal" tab, agent-shell in "Agent", Magit in
 ;; "Git". The tab is created on first use, or reused if you made and named it
-;; yourself (C-x t r). Files opened from one of those tabs go back to the last
-;; ordinary tab you used.
+;; yourself (C-x t r). Files and folders opened from one of those tabs go back
+;; to the last ordinary tab you used.
 ;;
-;; Every workspace starts with the tabs in `+tab-buffers-workspace-tabs'.
+;; Every workspace starts with the tabs in `+tab-buffers-workspace-tabs'. They
+;; show the workspace's scratch buffer, whose directory is its project (see
+;; lisp/workspace-project.el).
 
 (defun +tab-buffers-list ()
   "Return the live buffers of the selected tab.
@@ -122,7 +126,54 @@ is Doom's usual workspace buffer switcher."
       (consult-buffer '(+tab-buffers-source +tab-buffers-workspace-source))
     (call-interactively #'+vertico/switch-workspace-buffer)))
 
-(map! [remap persp-switch-to-buffer] #'+tab-buffers/switch-to-buffer)
+;; Bound to the key, not as a remap of `persp-switch-to-buffer': that command
+;; is `SPC b b' too, which keeps Doom's switcher.
+(map! :leader :desc "Switch tab buffer" "," #'+tab-buffers/switch-to-buffer)
+
+(defun +tab-buffers/remove-buffer (buffer)
+  "Remove BUFFER from the current tab's buffers, leaving it open.
+Windows in this tab that show it go back to what they showed before. Other
+tabs keep it."
+  (interactive
+   (list (get-buffer
+          (completing-read
+           "Remove from tab: "
+           (seq-keep (lambda (buffer)
+                       (let ((name (buffer-name buffer)))
+                         (unless (string-prefix-p " " name) name)))
+                     (+tab-buffers-list))
+           nil t nil nil (buffer-name)))))
+  (+tab-buffers--leave buffer)
+  (+tab-buffers--refresh-centaur)
+  (if (memq buffer (+tab-buffers-list))
+      ;; Only possible for `*scratch*', when the tab has nothing else to show.
+      (message "%s is all this tab has left" (buffer-name buffer))
+    (message "Removed %s from this tab" (buffer-name buffer))))
+
+(map! :leader :desc "Remove buffer from tab" "b t" #'+tab-buffers/remove-buffer)
+
+;; Doom's tab line (`:ui tabs', centaur-tabs) shows the workspace's buffers.
+;; While tab-bar tabs are on, show only the current tab's.
+(after! centaur-tabs
+  (advice-add '+tabs-buffer-list :filter-return
+              (defun +tab-buffers--centaur-list-a (buffers)
+                (if (bound-and-true-p tab-bar-mode)
+                    (let ((tab-buffers (+tab-buffers-list)))
+                      (seq-filter (lambda (buffer)
+                                    (or (eq buffer (current-buffer))
+                                        (memq buffer tab-buffers)))
+                                  buffers))
+                  buffers))))
+
+(defun +tab-buffers--refresh-centaur (&rest _)
+  "Redraw the tab line: centaur-tabs only notices changes to windows."
+  (when (bound-and-true-p centaur-tabs-mode)
+    (ignore-errors
+      (centaur-tabs-buffer-update-groups)
+      (centaur-tabs-display-update))))
+
+;; After the Emacs 30 fix above has set the tab's lists.
+(add-hook 'tab-bar-tab-post-select-functions #'+tab-buffers--refresh-centaur 90)
 
 
 ;;
@@ -194,17 +245,31 @@ nil means show it in the current tab as usual."
         (unless (and (alist-get 'explicit-name current)
                      (equal (alist-get 'name current) home))
           home))
-       ;; A file opened from a home tab, e.g. from Magit or by the agent.
-       ((and (buffer-local-value 'buffer-file-name buffer)
+       ;; A file or folder opened from a home tab, e.g. from Magit or by the
+       ;; agent.
+       ((and (or (buffer-local-value 'buffer-file-name buffer)
+                 (with-current-buffer buffer (derived-mode-p 'dired-mode)))
              (+tab-buffers--home-tab-p current))
         'ordinary)))))
 
 (defun +tab-buffers--leave (buffer)
-  "Take BUFFER out of the selected tab, before it moves to another tab.
-Something may already have shown it here: in Doom, persp-mode switches the
-window to a newly visited file before `find-file' displays it."
-  (dolist (window (get-buffer-window-list buffer 'nomini))
-    (switch-to-prev-buffer window))
+  "Take BUFFER out of the selected tab: out of its list and window history.
+Windows showing BUFFER go back to what they showed before, else `*scratch*'.
+Used before BUFFER moves to another tab, since something may already have
+shown it here: in Doom, persp-mode switches the window to a newly visited
+file before `find-file' displays it."
+  (dolist (window (window-list nil 'nomini))
+    (when (and (eq (window-buffer window) buffer)
+               (not (window-dedicated-p window)))
+      ;; Not `switch-to-prev-buffer': Doom's workspace filter makes it skip
+      ;; `*scratch*' and pick some other file of the workspace.
+      (if-let* ((prev (seq-find (lambda (entry)
+                                  (and (buffer-live-p (car entry))
+                                       (not (eq (car entry) buffer))))
+                                (window-prev-buffers window))))
+          (apply #'set-window-buffer-start-and-point window prev)
+        (set-window-buffer window (doom-fallback-buffer))))
+    (unrecord-window-buffer window buffer))
   (dolist (param '(buffer-list buried-buffer-list))
     (set-frame-parameter nil param (delq buffer (frame-parameter nil param)))))
 
