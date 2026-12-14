@@ -61,7 +61,6 @@
 ;; Default and up. `+mode' is defined in init.el.
 ;; smartparens comes from Doom's core (the compat module), not a module flag.
 (package! smartparens :disable (eq +mode 'minimal))
-(package! auto-dark :disable (eq +mode 'minimal))
 (package! nix-ts-mode :disable (eq +mode 'minimal))
 (package! go-template-mode :disable (eq +mode 'minimal))
 (package! cue-mode :disable (eq +mode 'minimal))
